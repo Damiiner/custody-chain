@@ -1,0 +1,85 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: orchestrator-service
+  servlet:
+    multipart:
+      # the benchmark file is 50 MB; parts go straight to disk, never kept in memory
+      max-file-size: 100MB
+      max-request-size: 101MB
+      file-size-threshold: 0
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: 5672
+    username: ${RABBITMQ_USER:sealed}
+    password: ${RABBITMQ_PASSWORD:change-me}
+    publisher-confirm-type: simple
+  mvc:
+    problemdetails:
+      enabled: true
+
+sealed:
+  court:
+    url: ${COURT_SERVICE_URL:http://localhost:8081/ws}
+  evidence:
+    url: ${EVIDENCE_SERVICE_URL:http://localhost:8082}
+  integrity:
+    target: ${INTEGRITY_GRPC_TARGET:localhost:9090}
+
+# ---- Resilience (P5), section B5 ----
+resilience4j:
+  retry:
+    instances:
+      court:
+        max-attempts: 3
+        wait-duration: 500ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - org.springframework.ws.client.WebServiceIOException
+      verifyHash:
+        max-attempts: 3
+        wait-duration: 200ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - sealed.orchestrator.client.TransientIntegrityException
+      publisher:
+        max-attempts: 3
+        wait-duration: 200ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - org.springframework.amqp.AmqpException
+  circuitbreaker:
+    instances:
+      court:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 15s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+        # only I/O errors count; a SOAP Fault (CourtRejectedException) counts as a success
+        record-exceptions:
+          - org.springframework.ws.client.WebServiceIOException
+          - org.springframework.ws.client.WebServiceTransportException
+        register-health-indicator: true
+        allow-health-indicator-to-fail: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,circuitbreakers,circuitbreakerevents,retries
+  endpoint:
+    health:
+      show-details: always
+      probes:
+        enabled: true
+  health:
+    circuitbreakers:
+      enabled: true
