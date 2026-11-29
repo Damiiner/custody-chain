@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Committed copy of the WSDL that court-service generates from court.xsd
+  (Spring-WS DefaultWsdl11Definition, served at http://localhost:8081/ws/court.wsdl).
+  Regenerate with:  curl -s http://localhost:8081/ws/court.wsdl > contracts/court.wsdl
+-->
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+                  xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+                  xmlns:sch="urn:sealed:court:v1"
+                  xmlns:tns="urn:sealed:court:v1"
+                  targetNamespace="urn:sealed:court:v1">
+    <wsdl:types>
+        <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+            <xs:import namespace="urn:sealed:court:v1" schemaLocation="court.xsd"/>
+        </xs:schema>
+    </wsdl:types>
+
+    <wsdl:message name="IssueSeizureOrderRequest">
+        <wsdl:part element="sch:IssueSeizureOrderRequest" name="IssueSeizureOrderRequest"/>
+    </wsdl:message>
+    <wsdl:message name="IssueSeizureOrderResponse">
+        <wsdl:part element="sch:IssueSeizureOrderResponse" name="IssueSeizureOrderResponse"/>
+    </wsdl:message>
+    <wsdl:message name="ValidateSeizureOrderRequest">
+        <wsdl:part element="sch:ValidateSeizureOrderRequest" name="ValidateSeizureOrderRequest"/>
+    </wsdl:message>
+    <wsdl:message name="ValidateSeizureOrderResponse">
+        <wsdl:part element="sch:ValidateSeizureOrderResponse" name="ValidateSeizureOrderResponse"/>
+    </wsdl:message>
+    <wsdl:message name="RevokeSeizureOrderRequest">
+        <wsdl:part element="sch:RevokeSeizureOrderRequest" name="RevokeSeizureOrderRequest"/>
+    </wsdl:message>
+    <wsdl:message name="RevokeSeizureOrderResponse">
+        <wsdl:part element="sch:RevokeSeizureOrderResponse" name="RevokeSeizureOrderResponse"/>
+    </wsdl:message>
+
+    <wsdl:portType name="CourtPort">
+        <wsdl:operation name="IssueSeizureOrder">
+            <wsdl:input message="tns:IssueSeizureOrderRequest" name="IssueSeizureOrderRequest"/>
+            <wsdl:output message="tns:IssueSeizureOrderResponse" name="IssueSeizureOrderResponse"/>
+        </wsdl:operation>
+        <wsdl:operation name="ValidateSeizureOrder">
+            <wsdl:input message="tns:ValidateSeizureOrderRequest" name="ValidateSeizureOrderRequest"/>
+            <wsdl:output message="tns:ValidateSeizureOrderResponse" name="ValidateSeizureOrderResponse"/>
+        </wsdl:operation>
+        <wsdl:operation name="RevokeSeizureOrder">
+            <wsdl:input message="tns:RevokeSeizureOrderRequest" name="RevokeSeizureOrderRequest"/>
+            <wsdl:output message="tns:RevokeSeizureOrderResponse" name="RevokeSeizureOrderResponse"/>
+        </wsdl:operation>
+    </wsdl:portType>
+
+    <wsdl:binding name="CourtPortSoap11" type="tns:CourtPort">
+        <soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+        <wsdl:operation name="IssueSeizureOrder">
+            <soap:operation soapAction=""/>
+            <wsdl:input name="IssueSeizureOrderRequest"><soap:body use="literal"/></wsdl:input>
+            <wsdl:output name="IssueSeizureOrderResponse"><soap:body use="literal"/></wsdl:output>
+        </wsdl:operation>
+        <wsdl:operation name="ValidateSeizureOrder">
+            <soap:operation soapAction=""/>
+            <wsdl:input name="ValidateSeizureOrderRequest"><soap:body use="literal"/></wsdl:input>
+            <wsdl:output name="ValidateSeizureOrderResponse"><soap:body use="literal"/></wsdl:output>
+        </wsdl:operation>
+        <wsdl:operation name="RevokeSeizureOrder">
+            <soap:operation soapAction=""/>
+            <wsdl:input name="RevokeSeizureOrderRequest"><soap:body use="literal"/></wsdl:input>
+            <wsdl:output name="RevokeSeizureOrderResponse"><soap:body use="literal"/></wsdl:output>
+        </wsdl:operation>
+    </wsdl:binding>
+
+    <wsdl:service name="CourtPortService">
+        <wsdl:port binding="tns:CourtPortSoap11" name="CourtPortSoap11">
+            <soap:address location="http://localhost:8081/ws"/>
+        </wsdl:port>
+    </wsdl:service>
+</wsdl:definitions>
