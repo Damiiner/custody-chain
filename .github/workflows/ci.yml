@@ -1,0 +1,44 @@
+# CI (P1, guest piece): mvn verify on every push and pull request.
+# Runs unit tests (surefire) and integration tests (*IT, failsafe), including the Testcontainers
+# tests of evidence-service (PostgreSQL) and ledger-service (PostgreSQL + RabbitMQ):
+# Docker is available on ubuntu-latest runners.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build and test (mvn verify)
+        run: mvn -B -ntp verify
+
+      - name: Check the shell scripts
+        run: |
+          for f in scripts/*.sh collections/*.sh; do bash -n "$f"; done
+
+      - name: Validate docker-compose.yml
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+
+      - name: Keep test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            **/target/surefire-reports/
+            **/target/failsafe-reports/
