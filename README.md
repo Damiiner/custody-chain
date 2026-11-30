@@ -1,46 +1,3 @@
-# SEALED - digital evidence chain of custody
-
-
-## P1: court-service (SOAP) and the admission flow
-
-**court-service** (port 8081, published). Contract-first: `contracts/court.xsd` is compiled to JAXB
-classes by `jaxb2-maven-plugin`; the WSDL is generated from the XSD at runtime. Operations:
-`IssueSeizureOrder`, `ValidateSeizureOrder`, `RevokeSeizureOrder`. Business refusals are SOAP Faults
-whose faultstring starts with `OrderNotFoundFault`, `OrderExpiredFault` or `OrderRevokedFault`, with an
-`OrderFaultDetail` element (code, orderId, message). Requests are validated against the XSD.
-
-```bash
-curl -s http://localhost:8081/ws/court.wsdl | head
-curl -s -H 'Content-Type: text/xml' -d '
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:court="urn:sealed:court:v1">
-  <soapenv:Body><court:ValidateSeizureOrderRequest><court:orderId>ORD-UNKNOWN</court:orderId>
-  </court:ValidateSeizureOrderRequest></soapenv:Body></soapenv:Envelope>' http://localhost:8081/ws
-```
-
-**Admission flow** (orchestrator-service, port 8083, through the gateway):
-`POST /api/v1/admissions` (multipart `metadata` + `file`) runs ValidateSeizureOrder (SOAP),
-creates the PENDING item (REST), streams the file in 64 KB chunks (gRPC UploadChunks), checks the hash
-(gRPC VerifyHash) and publishes `admission.completed`. Answers 202 with
-`Location: /api/v1/admissions/{evidenceId}`. Compensation: on an upload or verification failure the
-item is set to REJECTED.
-
-```bash
-TOKEN=$(scripts/make-token.sh inv-001)
-curl -i -X POST http://localhost:8080/api/v1/admissions -H "Authorization: Bearer $TOKEN" \
-  -F 'metadata={"orderId":"ORD-1A2B3C4D","description":"Laptop disk image","declaredSha256":"<sha256 of the file>"};type=application/json' \
-  -F 'file=@laptop.img'
-curl -s http://localhost:8080/api/v1/admissions/<evidenceId> -H "Authorization: Bearer $TOKEN"
-```
-
-| Code | Meaning                                                                                                                              |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 202  | Admission done, admission.completed published; the item becomes SEALED when evidence-service consumes it                             |
-| 400  | Invalid metadata                                                                                                                     |
-| 401  | Missing or invalid token (gateway)                                                                                                   |
-| 422  | SOAP Fault (order not found, expired or revoked) or hash mismatch (item REJECTED)                                                    |
-| 503  | court-service unreachable or breaker open (Retry-After: 15), evidence-service or integrity-service unavailable, RabbitMQ unreachable |
-
-## P5: Docker, Compose and resilience
 # SEALED: Digital Evidence Chain-of-Custody Platform
 
 Mini-project, Architecture SOA et Services Web. Spring Boot 3.3.x, Java 17, SOAP + REST + gRPC, RabbitMQ, Docker Compose.
@@ -166,7 +123,7 @@ sealed/
 
 ---
 
-# Part sections (one per person)
+# Part sections
 
 ## P1: court-service and the admission flow
 
@@ -218,34 +175,8 @@ TODO
 TODO
 
 ## P4: api-gateway, JWT and scripts
- 
-**api-gateway** (Spring Cloud Gateway, port 8080, published). It is the single entry point for web and mobile clients: it validates the JWT, routes requests and enforces timeouts. The SOAP and gRPC ports are never exposed through it.
- 
-| Route | Target (environment variable) |
-|---|---|
-| `/api/v1/admissions/**` | orchestrator-service (`ORCHESTRATOR_URL`) |
-| `/api/v1/evidence/**` | evidence-service (`EVIDENCE_SERVICE_URL`) |
-| `/api/v1/ledger/**` | ledger-service (`LEDGER_SERVICE_URL`) |
- 
-**JWT security.** Tokens are HS256, signed with `JWT_SECRET` from `.env` (at least 32 bytes). A request without a valid token gets **401**. The gateway removes any `X-Investigator-Id` header sent by the client and sets it itself from the token subject, so the identity cannot be forged. There is no login endpoint: tokens come from `scripts/make-token.sh`.
- 
-**Timeouts.** Connect timeout 2 s on every route; response timeout 10 s, and 120 s on `/api/v1/admissions/**` because an admission includes a streamed upload. A response timeout is answered by the gateway with **504**.
- 
-**Get a token and call the API** (run in Git Bash or Linux, with the stack started by `docker compose up --build`):
- 
-```bash
-TOKEN=$(./scripts/make-token.sh inv-001)     # prints only the token; inv-001 becomes the subject
-curl -i http://localhost:8080/api/v1/evidence                                      # 401, no token
-curl -i http://localhost:8080/api/v1/evidence -H "Authorization: Bearer $TOKEN"    # passes the gateway
-```
- 
-**Demonstration scripts** (run from the repository root, stack running):
- 
-| Script | What it shows |
-|---|---|
-| `./scripts/demo.sh` | Issues a seizure order (SOAP), admits a laptop image through the gateway (REST + gRPC), polls the status PENDING then SEALED, and shows the ledger entry |
-| `./scripts/tamper-demo.sh` | Makes custody transfers so the chain has several entries, edits one old entry directly in `ledger-db`, then calls verify: it fails at exactly the edited entry |
-| `./scripts/chaos-demo.sh` | Stops court-service and keeps sending admissions: timeouts, retry, breaker OPEN, 503 fallback with `Retry-After`, then recovery after restart |
+<!-- Owner: P4. Commands, ports and one example call. -->
+TODO
 
 ## P5: Docker, Compose and resilience
 
