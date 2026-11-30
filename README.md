@@ -218,8 +218,34 @@ TODO
 TODO
 
 ## P4: api-gateway, JWT and scripts
-<!-- Owner: P4. Commands, ports and one example call. -->
-TODO
+ 
+**api-gateway** (Spring Cloud Gateway, port 8080, published). It is the single entry point for web and mobile clients: it validates the JWT, routes requests and enforces timeouts. The SOAP and gRPC ports are never exposed through it.
+ 
+| Route | Target (environment variable) |
+|---|---|
+| `/api/v1/admissions/**` | orchestrator-service (`ORCHESTRATOR_URL`) |
+| `/api/v1/evidence/**` | evidence-service (`EVIDENCE_SERVICE_URL`) |
+| `/api/v1/ledger/**` | ledger-service (`LEDGER_SERVICE_URL`) |
+ 
+**JWT security.** Tokens are HS256, signed with `JWT_SECRET` from `.env` (at least 32 bytes). A request without a valid token gets **401**. The gateway removes any `X-Investigator-Id` header sent by the client and sets it itself from the token subject, so the identity cannot be forged. There is no login endpoint: tokens come from `scripts/make-token.sh`.
+ 
+**Timeouts.** Connect timeout 2 s on every route; response timeout 10 s, and 120 s on `/api/v1/admissions/**` because an admission includes a streamed upload. A response timeout is answered by the gateway with **504**.
+ 
+**Get a token and call the API** (run in Git Bash or Linux, with the stack started by `docker compose up --build`):
+ 
+```bash
+TOKEN=$(./scripts/make-token.sh inv-001)     # prints only the token; inv-001 becomes the subject
+curl -i http://localhost:8080/api/v1/evidence                                      # 401, no token
+curl -i http://localhost:8080/api/v1/evidence -H "Authorization: Bearer $TOKEN"    # passes the gateway
+```
+ 
+**Demonstration scripts** (run from the repository root, stack running):
+ 
+| Script | What it shows |
+|---|---|
+| `./scripts/demo.sh` | Issues a seizure order (SOAP), admits a laptop image through the gateway (REST + gRPC), polls the status PENDING then SEALED, and shows the ledger entry |
+| `./scripts/tamper-demo.sh` | Makes custody transfers so the chain has several entries, edits one old entry directly in `ledger-db`, then calls verify: it fails at exactly the edited entry |
+| `./scripts/chaos-demo.sh` | Stops court-service and keeps sending admissions: timeouts, retry, breaker OPEN, 503 fallback with `Retry-After`, then recovery after restart |
 
 ## P5: Docker, Compose and resilience
 
