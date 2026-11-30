@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SEALED court-service contract, version 1 (contract-first).
+  Owner: P1. Frozen after kickoff: changes need a message to every caller.
+  The WSDL (court.wsdl) is generated from this file and served at /ws/court.wsdl.
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:tns="urn:sealed:court:v1"
+           targetNamespace="urn:sealed:court:v1"
+           elementFormDefault="qualified">
+
+    <!-- ===== Shared types ===== -->
+
+    <xs:simpleType name="OrderStatus">
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="ACTIVE"/>
+            <xs:enumeration value="REVOKED"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="FaultCode">
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="ORDER_NOT_FOUND"/>
+            <xs:enumeration value="ORDER_EXPIRED"/>
+            <xs:enumeration value="ORDER_REVOKED"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="NonEmptyString">
+        <xs:restriction base="xs:string">
+            <xs:minLength value="1"/>
+            <xs:maxLength value="200"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:complexType name="SeizureOrder">
+        <xs:sequence>
+            <xs:element name="orderId" type="xs:string"/>
+            <xs:element name="issuer" type="xs:string"/>
+            <xs:element name="caseNumber" type="xs:string"/>
+            <xs:element name="validFrom" type="xs:date"/>
+            <xs:element name="validUntil" type="xs:date"/>
+            <xs:element name="status" type="tns:OrderStatus"/>
+        </xs:sequence>
+    </xs:complexType>
+
+    <!-- ===== IssueSeizureOrder ===== -->
+
+    <xs:element name="IssueSeizureOrderRequest">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="issuer" type="tns:NonEmptyString"/>
+                <xs:element name="caseNumber" type="tns:NonEmptyString"/>
+                <xs:element name="validFrom" type="xs:date"/>
+                <xs:element name="validUntil" type="xs:date"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="IssueSeizureOrderResponse">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="order" type="tns:SeizureOrder"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <!-- ===== ValidateSeizureOrder ===== -->
+
+    <xs:element name="ValidateSeizureOrderRequest">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="orderId" type="tns:NonEmptyString"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="ValidateSeizureOrderResponse">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="valid" type="xs:boolean"/>
+                <xs:element name="order" type="tns:SeizureOrder"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <!-- ===== RevokeSeizureOrder ===== -->
+
+    <xs:element name="RevokeSeizureOrderRequest">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="orderId" type="tns:NonEmptyString"/>
+                <xs:element name="reason" type="xs:string" minOccurs="0"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="RevokeSeizureOrderResponse">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="order" type="tns:SeizureOrder"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <!-- ===== Fault detail (OrderNotFoundFault, OrderExpiredFault, OrderRevokedFault) ===== -->
+
+    <xs:element name="OrderFaultDetail">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="code" type="tns:FaultCode"/>
+                <xs:element name="orderId" type="xs:string"/>
+                <xs:element name="message" type="xs:string"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+</xs:schema>
