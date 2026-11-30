@@ -38,3 +38,37 @@ curl -s http://localhost:8080/api/v1/admissions/<evidenceId> -H "Authorization: 
 | 401  | Missing or invalid token (gateway)                                                                                                   |
 | 422  | SOAP Fault (order not found, expired or revoked) or hash mismatch (item REJECTED)                                                    |
 | 503  | court-service unreachable or breaker open (Retry-After: 15), evidence-service or integrity-service unavailable, RabbitMQ unreachable |
+
+## P5: Docker, Compose and resilience
+
+**Launch & clean reset** (copies placeholder secrets to git-ignored `.env`, builds all multi-stage images, starts infrastructure and services in healthcheck-gated order on `sealed-net`):
+
+```bash
+cp -n .env.example .env && docker compose up --build
+# clean restart (drops DB and broker volumes)
+docker compose down -v && docker compose up --build
+```
+
+**Ports and exposure** (application containers are capped at 512 MB RAM and run as non-root user `sealed`):
+
+| Component            | Port(s)               | Published to host | Purpose                                        |
+| -------------------- | --------------------- | ----------------- | ---------------------------------------------- |
+| api-gateway          | 8080                  | Yes               | Single REST entry point                        |
+| court-service        | 8081                  | Yes               | SOAP endpoint and WSDL                         |
+| evidence-service     | 8082                  | No                | Internal (reached via gateway / orchestrator)  |
+| orchestrator-service | 8083                  | No                | Internal (reached via gateway)                 |
+| ledger-service       | 8084                  | No                | Internal (reached via gateway)                 |
+| integrity-service    | 9090 (gRPC), 8085     | gRPC only         | grpcurl demonstrations (8085 Actuator internal)|
+| rabbitmq             | 5672, 15672 (UI)      | Management only   | AMQP topic exchange `sealed.events`            |
+| postgres (x3)        | 5432                  | No                | `court-db`, `evidence-db`, `ledger-db`         |
+
+**Resilience & AMQP confirms** (`orchestrator-service`):
+- `court-service` (SOAP): connect 2 s, read 3 s; Resilience4j retry (3 attempts, 500 ms -> 1 s) on I/O errors only (SOAP Faults are never retried and do not count as breaker failures); circuit breaker (window 10, min 5 calls, 50% threshold, open 15 s, 3 half-open trial calls) with 503 fallback and `Retry-After: 15`.
+- `integrity-service` (gRPC): `UploadChunks` 60 s deadline (no retry); `VerifyHash` 2 s deadline, 3 retry attempts (200 ms -> 400 ms) on `UNAVAILABLE`/`DEADLINE_EXCEEDED` only.
+- RabbitMQ (`admission.completed`): persistent JSON message on durable exchange `sealed.events`, 5 s broker confirm timeout, 3 attempts (200 ms -> 400 ms), 503 on failure (evidence stays `PENDING`).
+
+Inspect the live circuit breaker state inside the orchestrator container:
+
+```bash
+docker compose exec orchestrator-service wget -qO- http://localhost:8083/actuator/circuitbreakers
+```
