@@ -70,6 +70,32 @@ services:
 
   # ---- Application services (each owner adds their service block below) ----
 
+  orchestrator-service:
+    build:
+      context: .
+      dockerfile: orchestrator-service/Dockerfile
+    mem_limit: 512m
+    environment:
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      COURT_SERVICE_URL: ${COURT_SERVICE_URL}
+      EVIDENCE_SERVICE_URL: ${EVIDENCE_SERVICE_URL}
+      INTEGRITY_GRPC_TARGET: ${INTEGRITY_GRPC_TARGET}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      # Add court-service, evidence-service and integrity-service here once their blocks are added
+      # (section B6 start order: orchestrator waits for all three + rabbitmq).
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8083/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+    networks:
+      - sealed-net
+
 volumes:
   court-db-data:
   evidence-db-data:
