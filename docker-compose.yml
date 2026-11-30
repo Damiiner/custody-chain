@@ -1,0 +1,82 @@
+services:
+  # ---- Databases (one PostgreSQL instance per stateful service, not published) ----
+
+  court-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: courtdb
+      POSTGRES_USER: sealed
+      POSTGRES_PASSWORD: ${COURT_DB_PASSWORD}
+    volumes:
+      - court-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sealed -d courtdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - sealed-net
+
+  evidence-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: evidencedb
+      POSTGRES_USER: sealed
+      POSTGRES_PASSWORD: ${EVIDENCE_DB_PASSWORD}
+    volumes:
+      - evidence-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sealed -d evidencedb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - sealed-net
+
+  ledger-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ledgerdb
+      POSTGRES_USER: sealed
+      POSTGRES_PASSWORD: ${LEDGER_DB_PASSWORD}
+    volumes:
+      - ledger-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sealed -d ledgerdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - sealed-net
+
+  # ---- Message broker (AMQP internal on 5672, management UI on 15672) ----
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports:
+      - "15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - sealed-net
+
+  # ---- Application services (each owner adds their service block below) ----
+
+volumes:
+  court-db-data:
+  evidence-db-data:
+  ledger-db-data:
+  integrity-data:
+  rabbitmq-data:
+
+networks:
+  sealed-net:
+    driver: bridge
