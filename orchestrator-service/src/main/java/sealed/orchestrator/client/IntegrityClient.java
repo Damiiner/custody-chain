@@ -1,6 +1,7 @@
 package sealed.orchestrator.client;
 
 import com.google.protobuf.ByteString;
+import io.github.resilience4j.retry.annotation.Retry;
 import io.grpc.ManagedChannel;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -126,6 +127,7 @@ public class IntegrityClient {
         }
     }
 
+    @Retry(name = "verifyHash")
     public VerifyHashResponse verifyHash(String evidenceId, String declaredSha256) {
         try {
             return IntegrityServiceGrpc.newBlockingStub(integrityChannel)
