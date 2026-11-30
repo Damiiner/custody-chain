@@ -50,7 +50,7 @@ public class CourtClient {
     }
 
     @SuppressWarnings("unused")
-    private ValidatedOrder validateFallback(String orderId, Throwable cause) {
+    ValidatedOrder validateFallback(String orderId, Throwable cause) {
         return courtFallback.handleFailure(orderId, cause);
     }
 }

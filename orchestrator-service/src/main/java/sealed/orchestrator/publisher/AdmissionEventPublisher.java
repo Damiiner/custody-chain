@@ -60,7 +60,7 @@ public class AdmissionEventPublisher {
     }
 
     @SuppressWarnings("unused")
-    private UUID publishFallback(UUID evidenceId, Map<String, Object> payload, Throwable cause) {
+    UUID publishFallback(UUID evidenceId, Map<String, Object> payload, Throwable cause) {
         log.error("Failed to publish {} for evidence {} after retries: {}",
                 RabbitTopologyConfig.ADMISSION_COMPLETED_KEY, evidenceId, cause.getMessage());
         throw new BrokerUnavailableException(
