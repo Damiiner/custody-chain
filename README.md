@@ -1,5 +1,6 @@
 # SEALED - digital evidence chain of custody
 
+
 ## P1: court-service (SOAP) and the admission flow
 
 **court-service** (port 8081, published). Contract-first: `contracts/court.xsd` is compiled to JAXB
@@ -38,6 +39,187 @@ curl -s http://localhost:8080/api/v1/admissions/<evidenceId> -H "Authorization: 
 | 401  | Missing or invalid token (gateway)                                                                                                   |
 | 422  | SOAP Fault (order not found, expired or revoked) or hash mismatch (item REJECTED)                                                    |
 | 503  | court-service unreachable or breaker open (Retry-After: 15), evidence-service or integrity-service unavailable, RabbitMQ unreachable |
+
+## P5: Docker, Compose and resilience
+# SEALED: Digital Evidence Chain-of-Custody Platform
+
+Mini-project, Architecture SOA et Services Web. Spring Boot 3.3.x, Java 17, SOAP + REST + gRPC, RabbitMQ, Docker Compose.
+
+SEALED validates a seizure order with a (simulated) court, admits digital evidence, computes its SHA-256 fingerprint, and records every custody transfer in a hash-chained ledger. Editing an old record breaks every following hash, so tampering is detected.
+
+**Team "Hash 5":** Amine Khiareddin, Moussa Iliasso Hassane, Mohamed Hamila, Bilel Ridene, Mohamed Taha Alaya
+
+---
+
+## 1. Prerequisites
+
+| Tool | Version | Check |
+|---|---|---|
+| JDK | 17 | `java -version` |
+| Maven | 3.9+ (running on JDK 17) | `mvn -version` |
+| Docker + Docker Compose | recent | `docker --version && docker compose version` |
+| Git | any | `git --version` |
+| Bash, curl, openssl | any | on Windows use **Git Bash** |
+| grpcurl (optional) | any | `grpcurl -version` |
+
+> **Windows:** run every `.sh` script in **Git Bash**, not PowerShell. Run `git config --global core.autocrlf input` once so scripts keep Unix line endings.
+
+## 2. Quick start
+
+```bash
+# 1. create local configuration (never commit .env)
+cp -n .env.example .env
+
+# 2. build and start everything
+docker compose up --build
+
+# 3. stop and delete volumes (clean restart)
+docker compose down -v
+```
+
+Run all tests: `mvn verify`
+
+Scripts (run from the repository root, in Git Bash or Linux):
+
+```bash
+./scripts/make-token.sh <investigator-id>   # prints a signed JWT
+./scripts/demo.sh                           # admit a laptop image, watch PENDING -> SEALED
+./scripts/tamper-demo.sh                    # edit an old ledger entry, verification fails there
+./scripts/chaos-demo.sh                     # stop court-service, watch the circuit breaker
+./scripts/benchmark.sh                      # 50 MB by REST multipart vs gRPC streaming
+./collections/curl.sh                       # example REST calls through the gateway
+./collections/grpcurl.sh                    # example gRPC calls
+```
+
+## 3. Architecture
+
+```mermaid
+flowchart TD
+    C[Client web / mobile] -->|HTTPS + JWT| G[api-gateway :8080]
+    G -->|REST| O[orchestrator-service :8083]
+    G -.->|REST direct| E
+    G -.->|REST direct| L
+    O -->|SOAP| CT[court-service :8081]
+    O -->|gRPC| I[integrity-service :9090]
+    O -->|REST| E[evidence-service :8082]
+    O -->|AMQP admission.completed| R[(RabbitMQ sealed.events)]
+    E -->|AMQP custody.transferred| R
+    R -->|admission.completed| E
+    R -->|admission.completed + custody.transferred| L[ledger-service :8084]
+    CT --- CDB[(court-db)]
+    E --- EDB[(evidence-db)]
+    L --- LDB[(ledger-db)]
+    I --- V[(volume integrity-data)]
+```
+
+**Admission flow:** the client calls the gateway (REST + JWT), which forwards to the orchestrator. The orchestrator validates the order at court-service (SOAP), creates the evidence in evidence-service (REST), streams the file to integrity-service (gRPC), then publishes `admission.completed` on RabbitMQ. evidence-service sets the evidence to `SEALED` and ledger-service appends a ledger entry.
+
+| Service | Protocol | Responsibility |
+|---|---|---|
+| api-gateway | REST | single entry point, JWT validation, routing, timeouts |
+| court-service | SOAP | issue, validate and revoke seizure orders |
+| evidence-service | REST | evidence items (PENDING / SEALED / REJECTED) and custody transfers |
+| integrity-service | gRPC | chunked upload, SHA-256, audit trail |
+| orchestrator-service | REST (facade) | admission scenario with compensation |
+| ledger-service | REST + AMQP | hash-chained ledger, chain verification |
+
+## 4. Ports
+
+| Component | Port | Published to host | Purpose |
+|---|---|---|---|
+| api-gateway | 8080 | Yes | single REST entry point |
+| court-service | 8081 | Yes | SOAP endpoint and WSDL (`/ws/court.wsdl`) |
+| evidence-service | 8082 | No | reached through gateway and orchestrator |
+| orchestrator-service | 8083 | No | reached through gateway |
+| ledger-service | 8084 | No | reached through gateway |
+| integrity-service | 9090 (gRPC), 8085 (Actuator) | gRPC only | grpcurl demonstrations |
+| RabbitMQ | 5672 (AMQP), 15672 (management) | Management only | events and management UI |
+| PostgreSQL (x3) | 5432 | No | one instance per service |
+
+## 5. Contracts and conventions
+
+- Contracts live in `contracts/`: `court.xsd`, `court.wsdl`, `integrity.proto`, `openapi-evidence.yaml`. They are frozen after the kickoff.
+- RabbitMQ: exchange `sealed.events` (topic); routing keys `admission.completed` and `custody.transferred`.
+- JWT: HS256, secret from `.env` (`JWT_SECRET`, at least 32 bytes). The gateway sets `X-Investigator-Id` from the token subject.
+- Errors on REST services use RFC 7807 `ProblemDetail`.
+
+## 6. Repository layout
+
+```
+sealed/
+  api-gateway/  court-service/  evidence-service/
+  integrity-service/  orchestrator-service/  ledger-service/   (each with its own Dockerfile)
+  contracts/      court.xsd  court.wsdl  integrity.proto  openapi-evidence.yaml
+  collections/    sealed.postman_collection.json  curl.sh  grpcurl.sh
+  scripts/        make-token.sh  demo.sh  chaos-demo.sh  tamper-demo.sh  benchmark.sh
+  report/         sealed-report.pdf
+  .github/workflows/ci.yml
+  docker-compose.yml  .env.example  .gitignore  README.md
+```
+
+## 7. Git rules
+
+- No push to `main`. One branch per task (for example `p4/api-gateway`), a pull request, a green build, then merge.
+- Buddy review: P1 reviews P2, P2 reviews P3, P3 reviews P4, P4 reviews P5, P5 reviews P1.
+- At least one commit per finished task, from your own account, with a message that says what changed.
+- Each person edits only their own heading in this README.
+
+---
+
+# Part sections (one per person)
+
+## P1: court-service and the admission flow
+
+**court-service** (port 8081, published). Contract-first: `contracts/court.xsd` is compiled to JAXB
+classes by `jaxb2-maven-plugin`; the WSDL is generated from the XSD at runtime. Operations:
+`IssueSeizureOrder`, `ValidateSeizureOrder`, `RevokeSeizureOrder`. Business refusals are SOAP Faults
+whose faultstring starts with `OrderNotFoundFault`, `OrderExpiredFault` or `OrderRevokedFault`, with an
+`OrderFaultDetail` element (code, orderId, message). Requests are validated against the XSD.
+
+```bash
+curl -s http://localhost:8081/ws/court.wsdl | head
+curl -s -H 'Content-Type: text/xml' -d '
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:court="urn:sealed:court:v1">
+  <soapenv:Body><court:ValidateSeizureOrderRequest><court:orderId>ORD-UNKNOWN</court:orderId>
+  </court:ValidateSeizureOrderRequest></soapenv:Body></soapenv:Envelope>' http://localhost:8081/ws
+```
+
+**Admission flow** (orchestrator-service, port 8083, through the gateway):
+`POST /api/v1/admissions` (multipart `metadata` + `file`) runs ValidateSeizureOrder (SOAP),
+creates the PENDING item (REST), streams the file in 64 KB chunks (gRPC UploadChunks), checks the hash
+(gRPC VerifyHash) and publishes `admission.completed`. Answers 202 with
+`Location: /api/v1/admissions/{evidenceId}`. Compensation: on an upload or verification failure the
+item is set to REJECTED.
+
+```bash
+TOKEN=$(scripts/make-token.sh inv-001)
+curl -i -X POST http://localhost:8080/api/v1/admissions -H "Authorization: Bearer $TOKEN" \
+  -F 'metadata={"orderId":"ORD-1A2B3C4D","description":"Laptop disk image","declaredSha256":"<sha256 of the file>"};type=application/json' \
+  -F 'file=@laptop.img'
+curl -s http://localhost:8080/api/v1/admissions/<evidenceId> -H "Authorization: Bearer $TOKEN"
+```
+
+| Code | Meaning                                                                                                                              |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 202  | Admission done, admission.completed published; the item becomes SEALED when evidence-service consumes it                             |
+| 400  | Invalid metadata                                                                                                                     |
+| 401  | Missing or invalid token (gateway)                                                                                                   |
+| 422  | SOAP Fault (order not found, expired or revoked) or hash mismatch (item REJECTED)                                                    |
+| 503  | court-service unreachable or breaker open (Retry-After: 15), evidence-service or integrity-service unavailable, RabbitMQ unreachable |
+
+
+
+## P2: evidence-service and events
+<!-- Owner: P2. Commands, ports and one example call. -->
+TODO
+
+## P3: integrity-service and ledger-service
+<!-- Owner: P3. Commands, ports and one example call. -->
+TODO
+
+## P4: api-gateway, JWT and scripts
+<!-- Owner: P4. Commands, ports and one example call. -->
+TODO
 
 ## P5: Docker, Compose and resilience
 
