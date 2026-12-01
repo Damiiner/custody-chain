@@ -1,0 +1,20 @@
+# À COPIER dans le docker-compose.yml racine (sous "services:")
+  evidence-service:
+    build: ./evidence-service
+    environment:
+      EVIDENCE_DB_HOST: evidence-db
+      EVIDENCE_DB_PASSWORD: ${EVIDENCE_DB_PASSWORD}
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    networks: [sealed-net]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8082/actuator/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    depends_on:
+      evidence-db: { condition: service_healthy }
+      rabbitmq:    { condition: service_healthy }
