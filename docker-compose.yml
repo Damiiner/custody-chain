@@ -96,6 +96,32 @@ services:
     networks:
       - sealed-net
 
+  api-gateway:
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    mem_limit: 512m
+    ports:
+      - "8080:8080"
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      ORCHESTRATOR_URL: ${ORCHESTRATOR_URL}
+      EVIDENCE_SERVICE_URL: ${EVIDENCE_SERVICE_URL}
+      LEDGER_SERVICE_URL: ${LEDGER_SERVICE_URL}
+    depends_on:
+      orchestrator-service:
+        condition: service_healthy
+      # Add evidence-service and ledger-service here once their blocks exist
+      # (section B6 start order, step 4). Compose refuses depends_on on services that are not defined.
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+    networks:
+      - sealed-net
+  
 volumes:
   court-db-data:
   evidence-db-data:
