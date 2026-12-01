@@ -4,6 +4,31 @@ server:
 spring:
   application:
     name: api-gateway
+  cloud:
+    gateway:
+      httpclient:
+        connect-timeout: 2000
+        response-timeout: 10s
+      routes:
+        - id: admissions
+          uri: ${ORCHESTRATOR_URL:http://localhost:8083}
+          predicates:
+            - Path=/api/v1/admissions/**
+          metadata:
+            connect-timeout: 2000
+            response-timeout: 120000
+        - id: evidence
+          uri: ${EVIDENCE_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/evidence/**
+        - id: ledger
+          uri: ${LEDGER_SERVICE_URL:http://localhost:8084}
+          predicates:
+            - Path=/api/v1/ledger/**
+
+sealed:
+  jwt:
+    secret: ${JWT_SECRET}
 
 management:
   endpoints:
