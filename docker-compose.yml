@@ -96,6 +96,31 @@ services:
     networks:
       - sealed-net
 
+  ledger-service:
+    build:
+      context: .
+      dockerfile: ledger-service/Dockerfile
+    mem_limit: 512m
+    environment:
+      LEDGER_DB_HOST: ledger-db
+      LEDGER_DB_PASSWORD: ${LEDGER_DB_PASSWORD}
+      RABBITMQ_HOST: ${RABBITMQ_HOST}
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    depends_on:
+      ledger-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8084/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+    networks:
+      - sealed-net
+
 volumes:
   court-db-data:
   evidence-db-data:

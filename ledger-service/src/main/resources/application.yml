@@ -1,9 +1,39 @@
+# ledger-service: hash-chained ledger, REST on 8084 (reached through the gateway), consumes ledger.q.
 server:
   port: 8084
 
 spring:
   application:
     name: ledger-service
+  datasource:
+    url: jdbc:postgresql://${LEDGER_DB_HOST:localhost}:5432/${LEDGER_DB_NAME:ledgerdb}
+    username: ${LEDGER_DB_USER:sealed}
+    password: ${LEDGER_DB_PASSWORD:change-me}
+  mvc:
+    problemdetails:
+      enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: 5672
+    username: ${RABBITMQ_USER:sealed}
+    password: ${RABBITMQ_PASSWORD:change-me}
+    listener:
+      simple:
+        # one consumer, one message at a time: entries are appended in the order of the queue
+        concurrency: 1
+        max-concurrency: 1
+        prefetch: 1
+        # a failed append (database down) is retried, then put back in the queue (see LedgerAmqpConfig)
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
+          max-interval: 5s
 
 management:
   endpoints:
