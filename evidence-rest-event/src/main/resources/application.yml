@@ -1,0 +1,33 @@
+server:
+  port: 8082
+spring:
+  application:
+    name: evidence-service
+  datasource:
+    url: jdbc:postgresql://${EVIDENCE_DB_HOST:evidence-db}:5432/${EVIDENCE_DB_NAME:evidence}
+    username: ${EVIDENCE_DB_USER:evidence}
+    password: ${EVIDENCE_DB_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: 5672
+    username: ${RABBITMQ_USER:sealed}
+    password: ${RABBITMQ_PASSWORD:guest}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+springdoc:
+  api-docs:
+    path: /v3/api-docs
