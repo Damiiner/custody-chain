@@ -171,8 +171,60 @@ curl -s http://localhost:8080/api/v1/admissions/<evidenceId> -H "Authorization: 
 TODO
 
 ## P3: integrity-service and ledger-service
-<!-- Owner: P3. Commands, ports and one example call. -->
-TODO
+
+**integrity-service** (gRPC on 9090, published for grpcurl; Actuator on 8085, internal). Contract:
+`contracts/integrity.proto`, package `sealed.integrity.v1`, versioned (changes inside v1 are additive only).
+
+| RPC | Type | What it does |
+|---|---|---|
+| `UploadChunks` | client streaming | 64 KB chunks; SHA-256 computed while the chunks arrive; returns hash and size (streaming package, P4) |
+| `VerifyHash` | unary | compares the hash recorded at upload with the declared one, without reading the file again |
+| `ListAuditTrail` | server streaming | UPLOADED, VERIFIED and MISMATCH records of one evidence item (streaming package, P4) |
+
+Status codes: `INVALID_ARGUMENT` (bad id or hash), `NOT_FOUND` (nothing uploaded), `ALREADY_EXISTS`,
+`DATA_LOSS` (hash mismatch: the stored file is deleted and a MISMATCH record is written; never retried),
+`DEADLINE_EXCEEDED` (every client sets a deadline), `UNAVAILABLE` (storage problem; VerifyHash may be retried).
+Server reflection and `grpc.health.v1` are enabled, so grpcurl needs no `.proto` file. Files and the audit
+trail live on the `integrity-data` volume (`/data`).
+
+```bash
+grpcurl -plaintext localhost:9090 list
+grpcurl -plaintext -d '{"evidence_id":"<evidenceId>","declared_sha256":"<sha256>"}' \
+  localhost:9090 sealed.integrity.v1.IntegrityService/VerifyHash
+./collections/grpcurl.sh                        # upload a demo file, verify, wrong hash -> DataLoss, audit trail
+./collections/grpcurl.sh <evidenceId> <sha256>  # verify and list an item admitted by demo.sh
+```
+
+**ledger-service** (REST on 8084, reached through the gateway). Hash-chained ledger in `ledger-db`
+(table `ledger_entries`). Each entry stores its index (from 0), the event id, the event exactly as received
+(`payload`, TEXT), a timestamp (`recorded_at`, ISO-8601 text), the previous hash and its own hash:
+`hash = SHA-256(previous_hash + payload + recorded_at)`; entry 0 uses 64 zeros as previous hash. It consumes
+`ledger.q` (bound with `#` on `sealed.events`: `admission.completed` and `custody.transferred`) with a single
+exclusive consumer; a redelivered event id is skipped, a failed append is retried then requeued.
+
+| Endpoint | Answer |
+|---|---|
+| `GET /api/v1/ledger/entries[?evidenceId=]` | entries in chain order |
+| `GET /api/v1/ledger/entries/{index}` | one entry, 404 ProblemDetail if unknown |
+| `GET /api/v1/ledger/verify` | recomputes the whole chain: `{"valid":true,"entries":3,"firstBrokenIndex":null,...}` or `{"valid":false,"firstBrokenIndex":1,"reason":"..."}` |
+
+```bash
+TOKEN=$(./scripts/make-token.sh inv-001)
+curl -s http://localhost:8080/api/v1/ledger/entries -H "Authorization: Bearer $TOKEN"
+curl -s http://localhost:8080/api/v1/ledger/verify  -H "Authorization: Bearer $TOKEN"
+# tampering by hand (what tamper-demo.sh does), then verify answers firstBrokenIndex 1
+docker compose exec ledger-db psql -U sealed -d ledgerdb \
+  -c "UPDATE ledger_entries SET payload = replace(payload, 'inv-002', 'inv-999') WHERE entry_index = 1"
+```
+
+**Benchmark** (`./scripts/benchmark.sh`, stack running): the same 50 MB file by REST multipart (full admission
+through the gateway) and by gRPC client streaming (`UploadChunks`, 64 KB chunks). Median of 3 runs, wall-clock
+time and peak memory of the receiving container; the table is saved to `report/benchmark-results.md`.
+Options: `MODE=rest|grpc`, `SIZE_MB`, `RUNS`.
+
+**Tests:** `mvn -pl integrity-service,ledger-service -am verify` runs the unit tests (chunked SHA-256, hash
+comparison, VerifyHash status codes, chain construction, tamper detection at index N) and `LedgerServiceIT`
+(Testcontainers PostgreSQL and RabbitMQ; Docker required).
 
 ## P4: api-gateway, JWT and scripts
 <!-- Owner: P4. Drafted from the spec (sections B3 and B7). Re-check every command once the gateway and scripts run (task A5). -->
