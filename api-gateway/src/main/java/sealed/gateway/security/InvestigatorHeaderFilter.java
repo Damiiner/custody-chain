@@ -3,8 +3,10 @@ package sealed.gateway.security;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.http.server.reactive.ServerHttpRequestDecorator;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -31,12 +33,18 @@ public class InvestigatorHeaderFilter implements GlobalFilter, Ordered {
                         exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
                         return exchange.getResponse().setComplete();
                     }
-                    ServerHttpRequest request = exchange.getRequest().mutate()
-                            .headers(headers -> {
-                                headers.remove(HEADER);
-                                headers.set(HEADER, subject);
-                            })
-                            .build();
+                    ServerHttpRequest original = exchange.getRequest();
+                    // The incoming headers are read-only, so copy them into a new writable object.
+                    HttpHeaders headers = new HttpHeaders();
+                    headers.putAll(original.getHeaders());
+                    headers.remove(HEADER);
+                    headers.set(HEADER, subject);
+                    ServerHttpRequest request = new ServerHttpRequestDecorator(original) {
+                        @Override
+                        public HttpHeaders getHeaders() {
+                            return headers;
+                        }
+                    };
                     return chain.filter(exchange.mutate().request(request).build());
                 });
     }
