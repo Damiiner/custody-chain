@@ -1,9 +1,18 @@
+# integrity-service: gRPC on 9090 (published for grpcurl), Actuator on 8085 (internal).
 server:
   port: 8085
 
 spring:
   application:
     name: integrity-service
+
+sealed:
+  integrity:
+    grpc-port: ${INTEGRITY_GRPC_PORT:9090}
+    # Volume integrity-data is mounted on /data in Compose; a temp folder is used when run locally.
+    data-dir: ${INTEGRITY_DATA_DIR:${java.io.tmpdir}/sealed-integrity}
+    # Upload limit, same as the orchestrator multipart limit (100 MB).
+    max-file-bytes: ${INTEGRITY_MAX_FILE_BYTES:104857600}
 
 management:
   endpoints:
