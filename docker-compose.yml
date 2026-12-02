@@ -70,6 +70,29 @@ services:
 
   # ---- Application services (each owner adds their service block below) ----
 
+  court-service:
+    build:
+      context: .
+      dockerfile: court-service/Dockerfile
+    mem_limit: 512m
+    ports:
+      - "8081:8081"   # SOAP endpoint and WSDL, published for the demonstrations
+    environment:
+      DB_URL: jdbc:postgresql://court-db:5432/courtdb
+      DB_USER: sealed
+      DB_PASSWORD: ${COURT_DB_PASSWORD}
+    depends_on:
+      court-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+    networks:
+      - sealed-net
+
   orchestrator-service:
     build:
       context: .
@@ -84,6 +107,8 @@ services:
       INTEGRITY_GRPC_TARGET: ${INTEGRITY_GRPC_TARGET}
     depends_on:
       rabbitmq:
+        condition: service_healthy
+      court-service:
         condition: service_healthy
       # Add court-service, evidence-service and integrity-service here once their blocks are added
       # (section B6 start order: orchestrator waits for all three + rabbitmq).
