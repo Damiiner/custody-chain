@@ -85,10 +85,32 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
-      # Add court-service, evidence-service and integrity-service here once their blocks are added
+      integrity-service:
+        condition: service_healthy
+      # Add court-service and evidence-service here once their blocks are added
       # (section B6 start order: orchestrator waits for all three + rabbitmq).
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8083/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+    networks:
+      - sealed-net
+
+  integrity-service:
+    build:
+      context: .
+      dockerfile: integrity-service/Dockerfile
+    mem_limit: 512m
+    environment:
+      INTEGRITY_DATA_DIR: /data
+    ports:
+      - "9090:9090"   # gRPC only, for grpcurl; Actuator 8085 stays internal
+    volumes:
+      - integrity-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8085/actuator/health || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 10
