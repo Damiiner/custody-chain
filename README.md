@@ -167,12 +167,202 @@ curl -s http://localhost:8080/api/v1/admissions/<evidenceId> -H "Authorization: 
 
 
 ## P2: evidence-service and events
-<!-- Owner: P2. Commands, ports and one example call. -->
-TODO
+
+Service REST qui gère les **preuves numériques** et les **transferts de garde**.
+Il publie `custody.transferred` sur RabbitMQ et réagit à `admission.completed` pour passer une preuve à `SEALED`.
+
+| | |
+|---|---|
+| Port | **8082** (non publié sur l'hôte dans le Compose du projet, accès par la gateway sur le port 8080) |
+| Stack | Spring Boot 3.3.5, Java 17, PostgreSQL (`evidence-db`), RabbitMQ |
+| Base de données | une base PostgreSQL dédiée, tables `evidence` et `custody_transfer` |
+| Contrat | `contracts/openapi-evidence.yaml` |
+| Responsable | P2 |
+
+### Statuts d'une preuve
+
+`PENDING` (créée) → `SEALED` (événement `admission.completed`) ou `REJECTED` (PATCH de l'orchestrateur).
+`SEALED` et `REJECTED` sont définitifs.
+
+
+### Variables d'environnement
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `EVIDENCE_DB_HOST` | `evidence-db` | hôte PostgreSQL (`localhost` hors Compose) |
+| `EVIDENCE_DB_NAME` | `evidence` | nom de la base |
+| `EVIDENCE_DB_USER` | `evidence` | utilisateur |
+| `EVIDENCE_DB_PASSWORD` | vide | mot de passe (défini dans `.env`) |
+| `RABBITMQ_HOST` | `localhost` | hôte RabbitMQ (`rabbitmq` dans le Compose) |
+| `RABBITMQ_USER` | `sealed` | utilisateur RabbitMQ |
+| `RABBITMQ_PASSWORD` | `guest` | mot de passe RabbitMQ |
+
+### Lancer avec Docker Compose (projet complet)
+
+```bash
+cp -n .env.example .env
+docker compose up --build
+docker compose ps          # tous les conteneurs doivent être "healthy"
+```
+
+### Lancer seul, pour le développement
+
+```bash
+docker run -d --name evidence-db -p 5432:5432 \
+  -e POSTGRES_USER=evidence -e POSTGRES_DB=evidence -e POSTGRES_PASSWORD=pass postgres:16-alpine
+docker run -d --name rabbitmq -p 5672:5672 -p 15672:15672 rabbitmq:3.13-management
+```
+
+Puis, dans `evidence-service/` (PowerShell) :
+
+```powershell
+$env:EVIDENCE_DB_HOST="localhost"; $env:EVIDENCE_DB_PASSWORD="pass"
+$env:RABBITMQ_HOST="localhost"; $env:RABBITMQ_USER="guest"; $env:RABBITMQ_PASSWORD="guest"
+mvn spring-boot:run
+```
+
+Swagger UI : <http://localhost:8082/swagger-ui.html> (service lancé hors Compose).
+Interface RabbitMQ : <http://localhost:15672> (`guest` / `guest`).
+
+### Endpoints
+
+| Méthode | Route | Rôle | Succès |
+|---|---|---|---|
+| POST | `/api/v1/evidence` | créer une preuve (en-tête `X-Investigator-Id` obligatoire) | 201 + `Location` |
+| GET | `/api/v1/evidence` | lister (filtre `?status=`) | 200 |
+| GET | `/api/v1/evidence/{id}` | lire une preuve | 200 |
+| PATCH | `/api/v1/evidence/{id}` | modifier la description ou passer à `REJECTED` (PENDING seulement) | 200 |
+| DELETE | `/api/v1/evidence/{id}` | supprimer (PENDING seulement) | 204 |
+| POST | `/api/v1/evidence/{id}/transfers` | transférer la garde (preuve `SEALED` seulement) | 201 + `Location` |
+| GET | `/api/v1/evidence/{id}/transfers` | historique des transferts | 200 |
+
+Erreurs (toutes au format RFC 7807 `ProblemDetail`) :
+`400` validation ou en-tête manquant, `404` identifiant inconnu, `409` état incompatible,
+`503` RabbitMQ n'a pas confirmé l'événement (avec `Retry-After: 15`, le transfert est annulé).
+
+### Exemple d'appel
+
+Par la gateway, avec un jeton signé par `scripts/make-token.sh` :
+
+```bash
+TOKEN=$(./scripts/make-token.sh inv-1)
+curl -i -X POST http://localhost:8080/api/v1/evidence \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"orderId":"order-1","description":"laptop Dell","declaredSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+```
+
+Réponse attendue : `201 Created`, en-tête `Location`, corps avec `"status":"PENDING"`.
+
+En direct sur le service (développement, PowerShell) :
+
+```powershell
+$body = '{"orderId":"order-1","description":"laptop Dell","declaredSha256":"' + ("a"*64) + '"}'
+Invoke-RestMethod -Method Post -Uri http://localhost:8082/api/v1/evidence `
+  -Headers @{"X-Investigator-Id"="inv-1"} -ContentType "application/json" -Body $body
+```
+
+Transfert de garde (après passage à `SEALED`) :
+
+```bash
+curl -i -X POST http://localhost:8080/api/v1/evidence/<id>/transfers \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"fromHolder":"inv-1","toHolder":"inv-2","reason":"analyse labo"}'
+```
+
+### Événements RabbitMQ
+
+| Sens | Exchange | Clé de routage | File | Effet |
+|---|---|---|---|---|
+| Consommé | `sealed.events` (topic) | `admission.completed` | `evidence.sealed.q` | `PENDING` → `SEALED` (doublon ignoré) |
+| Publié | `sealed.events` (topic) | `custody.transferred` | consommé par `ledger.q` | publié dans la transaction, avec confirmation du broker (3 tentatives) |
+
+Format commun : `eventId`, `type`, `evidenceId`, `occurredAt`, `payload`.
+
+### Tests
+
+```bash
+mvn test       # 10 tests unitaires (Mockito), sans Docker
+mvn verify     # + 5 tests d'intégration (Testcontainers : PostgreSQL et RabbitMQ), Docker requis
+```
+
+### Exporter le contrat OpenAPI
+
+Service lancé :
+
+```powershell
+Invoke-WebRequest http://localhost:8082/v3/api-docs.yaml -OutFile contracts/openapi-evidence.yaml
+```
+
+### Structure du code
+
+```
+sealed.evidence
+├── domain/    entités JPA (Evidence, CustodyTransfer, EvidenceStatus) et repositories
+├── dto/       objets d'entrée et de sortie de l'API (records validés)
+├── service/   règles métier et exceptions métier
+├── web/       contrôleur REST et gestion des erreurs (ProblemDetail)
+├── events/    publication et écoute RabbitMQ
+└── config/    topologie RabbitMQ (exchange, queues, bindings)
+```
+
 
 ## P3: integrity-service and ledger-service
-<!-- Owner: P3. Commands, ports and one example call. -->
-TODO
+
+**integrity-service** (gRPC on 9090, published for grpcurl; Actuator on 8085, internal). Contract:
+`contracts/integrity.proto`, package `sealed.integrity.v1`, versioned (changes inside v1 are additive only).
+
+| RPC | Type | What it does |
+|---|---|---|
+| `UploadChunks` | client streaming | 64 KB chunks; SHA-256 computed while the chunks arrive; returns hash and size (streaming package, P4) |
+| `VerifyHash` | unary | compares the hash recorded at upload with the declared one, without reading the file again |
+| `ListAuditTrail` | server streaming | UPLOADED, VERIFIED and MISMATCH records of one evidence item (streaming package, P4) |
+
+Status codes: `INVALID_ARGUMENT` (bad id or hash), `NOT_FOUND` (nothing uploaded), `ALREADY_EXISTS`,
+`DATA_LOSS` (hash mismatch: the stored file is deleted and a MISMATCH record is written; never retried),
+`DEADLINE_EXCEEDED` (every client sets a deadline), `UNAVAILABLE` (storage problem; VerifyHash may be retried).
+Server reflection and `grpc.health.v1` are enabled, so grpcurl needs no `.proto` file. Files and the audit
+trail live on the `integrity-data` volume (`/data`).
+
+```bash
+grpcurl -plaintext localhost:9090 list
+grpcurl -plaintext -d '{"evidence_id":"<evidenceId>","declared_sha256":"<sha256>"}' \
+  localhost:9090 sealed.integrity.v1.IntegrityService/VerifyHash
+./collections/grpcurl.sh                        # upload a demo file, verify, wrong hash -> DataLoss, audit trail
+./collections/grpcurl.sh <evidenceId> <sha256>  # verify and list an item admitted by demo.sh
+```
+
+**ledger-service** (REST on 8084, reached through the gateway). Hash-chained ledger in `ledger-db`
+(table `ledger_entries`). Each entry stores its index (from 0), the event id, the event exactly as received
+(`payload`, TEXT), a timestamp (`recorded_at`, ISO-8601 text), the previous hash and its own hash:
+`hash = SHA-256(previous_hash + payload + recorded_at)`; entry 0 uses 64 zeros as previous hash. It consumes
+`ledger.q` (bound with `#` on `sealed.events`: `admission.completed` and `custody.transferred`) with a single
+exclusive consumer; a redelivered event id is skipped, a failed append is retried then requeued.
+
+| Endpoint | Answer |
+|---|---|
+| `GET /api/v1/ledger/entries[?evidenceId=]` | entries in chain order |
+| `GET /api/v1/ledger/entries/{index}` | one entry, 404 ProblemDetail if unknown |
+| `GET /api/v1/ledger/verify` | recomputes the whole chain: `{"valid":true,"entries":3,"firstBrokenIndex":null,...}` or `{"valid":false,"firstBrokenIndex":1,"reason":"..."}` |
+
+```bash
+TOKEN=$(./scripts/make-token.sh inv-001)
+curl -s http://localhost:8080/api/v1/ledger/entries -H "Authorization: Bearer $TOKEN"
+curl -s http://localhost:8080/api/v1/ledger/verify  -H "Authorization: Bearer $TOKEN"
+# tampering by hand (what tamper-demo.sh does), then verify answers firstBrokenIndex 1
+docker compose exec ledger-db psql -U sealed -d ledgerdb \
+  -c "UPDATE ledger_entries SET payload = replace(payload, 'inv-002', 'inv-999') WHERE entry_index = 1"
+```
+
+**Benchmark** (`./scripts/benchmark.sh`, stack running): the same 50 MB file by REST multipart (full admission
+through the gateway) and by gRPC client streaming (`UploadChunks`, 64 KB chunks). Median of 3 runs, wall-clock
+time and peak memory of the receiving container; the table is saved to `report/benchmark-results.md`.
+Options: `MODE=rest|grpc`, `SIZE_MB`, `RUNS`.
+
+**Tests:** `mvn -pl integrity-service,ledger-service -am verify` runs the unit tests (chunked SHA-256, hash
+comparison, VerifyHash status codes, chain construction, tamper detection at index N) and `LedgerServiceIT`
+(Testcontainers PostgreSQL and RabbitMQ; Docker required).
+
+
 
 ## P4: api-gateway, JWT and scripts
 <!-- Owner: P4. Drafted from the spec (sections B3 and B7). Re-check every command once the gateway and scripts run (task A5). -->
