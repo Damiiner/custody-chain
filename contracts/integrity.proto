@@ -1,0 +1,75 @@
+// integrity.proto v1: contract of integrity-service (owner: P3).
+//
+// Versioning rule: changes inside sealed.integrity.v1 are additive only. A removed field keeps its
+// number in a "reserved" line so it is never reused; a breaking change goes to sealed.integrity.v2.
+//
+// Status codes returned by the service:
+//   INVALID_ARGUMENT  bad evidence id, bad SHA-256 (not 64 hex characters), wrong chunk offset, file too large
+//   NOT_FOUND         no stored file / no upload record for this evidence id
+//   ALREADY_EXISTS    an upload for this evidence id already exists
+//   DATA_LOSS         VerifyHash: the recorded hash differs from the declared hash (the stored file is
+//                     deleted and a MISMATCH record is written in the audit trail). Never retried.
+//   DEADLINE_EXCEEDED the client deadline expired (every client sets one)
+//   UNAVAILABLE       storage or service temporarily unavailable (safe to retry VerifyHash)
+syntax = "proto3";
+
+package sealed.integrity.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option java_multiple_files = true;
+option java_package = "sealed.integrity.v1";
+option java_outer_classname = "IntegrityProto";
+
+service IntegrityService {
+  // Client streaming: the file arrives in chunks of 64 KB. The SHA-256 is computed while the chunks
+  // arrive, so the file is never read again. A failed or cancelled upload is discarded.
+  rpc UploadChunks(stream Chunk) returns (UploadResult);
+
+  // Unary: compares the hash recorded at upload time with the hash declared by the investigator.
+  rpc VerifyHash(VerifyHashRequest) returns (VerifyHashResponse);
+
+  // Server streaming: every audit record of one evidence item, oldest first.
+  rpc ListAuditTrail(ListAuditTrailRequest) returns (stream AuditRecord);
+}
+
+message Chunk {
+  string evidence_id = 1; // UUID of the evidence item (same value in every chunk)
+  int64 offset = 2;       // bytes already sent before this chunk (0 for the first chunk)
+  bytes data = 3;         // at most 64 KB
+}
+
+message UploadResult {
+  string evidence_id = 1;
+  string sha256 = 2;      // lowercase hex, 64 characters
+  int64 size_bytes = 3;
+}
+
+message VerifyHashRequest {
+  string evidence_id = 1;
+  string declared_sha256 = 2; // hex, 64 characters (case-insensitive)
+}
+
+message VerifyHashResponse {
+  string evidence_id = 1;
+  bool match = 2;             // true on success; a mismatch is answered with DATA_LOSS instead
+  string recorded_sha256 = 3; // hash computed during UploadChunks
+}
+
+message ListAuditTrailRequest {
+  string evidence_id = 1;
+}
+
+enum AuditKind {
+  AUDIT_KIND_UNSPECIFIED = 0;
+  UPLOADED = 1;
+  VERIFIED = 2;
+  MISMATCH = 3;
+}
+
+message AuditRecord {
+  string evidence_id = 1;
+  AuditKind kind = 2;
+  string sha256 = 3;                           // UPLOADED/VERIFIED: recorded hash; MISMATCH: declared hash
+  google.protobuf.Timestamp recorded_at = 4;
+}
